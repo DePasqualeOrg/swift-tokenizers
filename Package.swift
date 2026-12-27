@@ -8,9 +8,9 @@ import PackageDescription
 // dependency consumers (both `Context.packageDirectory` and `#filePath` return
 // synthetic paths during dep evaluation).
 let tokenizersRustArtifactBundleURL =
-    "https://github.com/DePasqualeOrg/swift-tokenizers/releases/download/tokenizers-rust-0.7.5/TokenizersRust-0.7.5.artifactbundle.zip"
+    "https://github.com/DePasqualeOrg/swift-tokenizers/releases/download/tokenizers-rust-0.8.0/TokenizersRust-0.8.0.artifactbundle.zip"
 let tokenizersRustArtifactBundleChecksum =
-    "48c8d66de69c33a5a980d9f06d011b13812ca607e54c6815e06ac24a7f5b35f4"
+    "901be28044104f97a04091eb76097cd715000ef175c3601a8032bec5e690b76e"
 
 let docsEnabled = Context.environment["TOKENIZERS_ENABLE_DOCS"] == "1"
 let localRustArtifactPath = Context.environment["TOKENIZERS_RUST_LOCAL_ARTIFACTBUNDLE_PATH"]
