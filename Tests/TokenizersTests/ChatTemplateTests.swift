@@ -279,6 +279,8 @@ struct ChatTemplateTests {
             )
         {
             let toolsSection = String(decoded[startRange.upperBound..<endRange.lowerBound])
+            // Models are trained on Python's `json.dumps` spacing.
+            #expect(toolsSection.contains(#""type": "function""#))
             if let toolsDict = try? JSONSerialization.jsonObject(
                 with: toolsSection.data(using: String.Encoding.utf8)!) as? [String: Any]
             {

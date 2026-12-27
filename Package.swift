@@ -16,10 +16,10 @@ let docsEnabled = Context.environment["TOKENIZERS_ENABLE_DOCS"] == "1"
 let localRustArtifactPath = Context.environment["TOKENIZERS_RUST_LOCAL_ARTIFACTBUNDLE_PATH"]
 
 var packageDependencies: [Package.Dependency] = [
-    // 0.4.7 is the floor: its Rust artifact is built from the same uniffi
+    // 0.5.0 is the floor: its Rust artifact is built from the same uniffi
     // fork revision as this package's, which both packages must move together.
     // Minor releases of swift-hf-api have been API-breaking; bump deliberately.
-    .package(url: "https://github.com/DePasqualeOrg/swift-hf-api.git", .upToNextMinor(from: "0.4.7"))
+    .package(url: "https://github.com/DePasqualeOrg/swift-hf-api.git", .upToNextMinor(from: "0.5.0"))
 ]
 
 // The Benchmarks target pulls in mlx-swift-lm, which is macOS-only and

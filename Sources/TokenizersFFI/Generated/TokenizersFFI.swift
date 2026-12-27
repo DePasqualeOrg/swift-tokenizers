@@ -14,8 +14,8 @@ import Foundation
 
 fileprivate extension RustBuffer {
     // Allocate a new buffer, copying the contents of a `UInt8` array.
-    init(bytes: [UInt8]) {
-        let rbuf = bytes.withUnsafeBufferPointer { ptr in
+    init(uniffiBytes: [UInt8]) {
+        let rbuf = uniffiBytes.withUnsafeBufferPointer { ptr in
             RustBuffer.from(ptr)
         }
         self.init(capacity: rbuf.capacity, len: rbuf.len, data: rbuf.data)
@@ -282,7 +282,7 @@ extension FfiConverterRustBuffer {
     static func lower(_ value: SwiftType) -> RustBuffer {
           var writer = createWriter()
           write(value, into: &writer)
-          return RustBuffer(bytes: writer)
+          return RustBuffer(uniffiBytes: writer)
     }
 }
 // An error type for FFI errors. These errors occur at the UniFFI level, not

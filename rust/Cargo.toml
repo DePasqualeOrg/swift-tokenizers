@@ -16,24 +16,21 @@ required-features = ["uniffi-cli"]
 
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
-minijinja = { version = "2.24.0", default-features = false, features = ["adjacent_loop_items", "builtins", "deserialization", "json", "loop_controls", "macros", "multi_template", "serde", "std_collections"] }
-minijinja-contrib = { version = "2.24.0", default-features = false, features = ["pycompat"] }
+minijinja = { version = "3.1", default-features = false, features = ["adjacent_loop_items", "builtins", "loop_controls", "macros", "multi_template", "serde", "std_collections"] }
+minijinja-contrib = { version = "3.1", default-features = false, features = ["pycompat"] }
 regex = "1"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 thiserror = "2.0"
-# Held at 0.22: tokenizers 0.23.1 regressed `decode(skip_special_tokens=true)`
-# for added tokens declared with both `special: true` and `normalized: true`
-# (e.g. Llama-2's `<s>`), which are no longer skipped and leak into decoded
-# text. Reproduced against 0.22.2/0.23.1 with a standalone program; the
-# Llama-2 edge cases in Tests/TokenizersTests pin the correct behavior.
-# TODO: bump once a tokenizers release restores skipping for
-# normalized special tokens.
+# Held at 0.22: 0.23 leaks special tokens such as Llama-2's `<s>` into decoded
+# text, and 1.0 has no offsets, word ids, special-token masks or overflow, which
+# this package exposes. See "The `tokenizers` 0.22 hold" in docs/rust-release.md.
+# TODO: move to 1.x once its encodings carry these again.
 tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
 # `macro-scaffolding` is a uniffi default feature (since 0.32.2) that makes the
 # export macros emit the Rust scaffolding; `default-features = false` must
 # re-enable it or every exported item compiles to dead code.
-uniffi = { version = "0.32", default-features = false, features = ["macro-scaffolding"] }
+uniffi = { version = "0.33", default-features = false, features = ["macro-scaffolding"] }
 
 [features]
 # Enables the `uniffi-bindgen-swift` binary entry point. Activates `cargo-metadata`
@@ -62,11 +59,11 @@ strip = "none"
 # TODO: drop this entire `[patch.crates-io]` block and use plain `uniffi` once
 # the visibility options are included in a uniffi-rs release.
 [patch.crates-io]
-uniffi = { git = "https://github.com/DePasqualeOrg/uniffi-rs.git", rev = "4412e46aed39ac912949c1d4925ffeba27af89bd" }
-uniffi_bindgen = { git = "https://github.com/DePasqualeOrg/uniffi-rs.git", rev = "4412e46aed39ac912949c1d4925ffeba27af89bd" }
-uniffi_core = { git = "https://github.com/DePasqualeOrg/uniffi-rs.git", rev = "4412e46aed39ac912949c1d4925ffeba27af89bd" }
-uniffi_macros = { git = "https://github.com/DePasqualeOrg/uniffi-rs.git", rev = "4412e46aed39ac912949c1d4925ffeba27af89bd" }
-uniffi_meta = { git = "https://github.com/DePasqualeOrg/uniffi-rs.git", rev = "4412e46aed39ac912949c1d4925ffeba27af89bd" }
-uniffi_pipeline = { git = "https://github.com/DePasqualeOrg/uniffi-rs.git", rev = "4412e46aed39ac912949c1d4925ffeba27af89bd" }
-uniffi_udl = { git = "https://github.com/DePasqualeOrg/uniffi-rs.git", rev = "4412e46aed39ac912949c1d4925ffeba27af89bd" }
-uniffi_internal_macros = { git = "https://github.com/DePasqualeOrg/uniffi-rs.git", rev = "4412e46aed39ac912949c1d4925ffeba27af89bd" }
+uniffi = { git = "https://github.com/DePasqualeOrg/uniffi-rs.git", rev = "c885906cf58750a4631ebc77a0256f8c873e4ec7" }
+uniffi_bindgen = { git = "https://github.com/DePasqualeOrg/uniffi-rs.git", rev = "c885906cf58750a4631ebc77a0256f8c873e4ec7" }
+uniffi_core = { git = "https://github.com/DePasqualeOrg/uniffi-rs.git", rev = "c885906cf58750a4631ebc77a0256f8c873e4ec7" }
+uniffi_macros = { git = "https://github.com/DePasqualeOrg/uniffi-rs.git", rev = "c885906cf58750a4631ebc77a0256f8c873e4ec7" }
+uniffi_meta = { git = "https://github.com/DePasqualeOrg/uniffi-rs.git", rev = "c885906cf58750a4631ebc77a0256f8c873e4ec7" }
+uniffi_pipeline = { git = "https://github.com/DePasqualeOrg/uniffi-rs.git", rev = "c885906cf58750a4631ebc77a0256f8c873e4ec7" }
+uniffi_udl = { git = "https://github.com/DePasqualeOrg/uniffi-rs.git", rev = "c885906cf58750a4631ebc77a0256f8c873e4ec7" }
+uniffi_internal_macros = { git = "https://github.com/DePasqualeOrg/uniffi-rs.git", rev = "c885906cf58750a4631ebc77a0256f8c873e4ec7" }

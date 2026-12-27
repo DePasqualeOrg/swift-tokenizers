@@ -4,11 +4,14 @@ use std::sync::LazyLock;
 
 use chrono::Local;
 use minijinja::Environment;
+use minijinja::syntax::SyntaxConfig;
+use minijinja::value::Serde;
 use minijinja_contrib::pycompat::unknown_method_callback;
 use regex::Regex;
 use serde_json::Value as JsonValue;
 
 use crate::core::error::CoreError;
+use crate::core::tojson::tojson;
 
 pub(crate) fn make_environment() -> Environment<'static> {
     let mut environment = Environment::new();
@@ -39,9 +42,14 @@ pub(crate) fn make_environment() -> Environment<'static> {
             ))
         },
     );
-    environment.set_keep_trailing_newline(false);
-    environment.set_trim_blocks(true);
-    environment.set_lstrip_blocks(true);
+    environment.add_filter("tojson", tojson);
+    environment.set_syntax(
+        SyntaxConfig::builder()
+            .trim_blocks(true)
+            .lstrip_blocks(true)
+            .build()
+            .expect("valid syntax"),
+    );
     environment
 }
 
@@ -58,7 +66,7 @@ pub(crate) fn render(
         })?;
 
     template
-        .render(context)
+        .render(Serde(context))
         .map_err(|err| CoreError::ChatTemplate(format!("Failed to render chat template: {err}")))
 }
 
