@@ -1,9 +1,9 @@
 {
   "hash_schema_version": 3,
-  "version": "0.8.0",
-  "git_commit": "2d9d655119af030ac209f7d558bb16736a4a8d47",
+  "version": "0.9.0",
+  "git_commit": "fb5f51d851e25ee0f27950223b651524e3147713",
   "rust_toolchain": "1.100.0",
-  "source_hash_sha256": "45f4ff73001973e285f8af00f4febfcd21bc336155b222838835a1c999bfbd4e",
-  "artifactbundle_url": "https://github.com/DePasqualeOrg/swift-tokenizers/releases/download/tokenizers-rust-0.8.0/TokenizersRust-0.8.0.artifactbundle.zip",
-  "checksum": "901be28044104f97a04091eb76097cd715000ef175c3601a8032bec5e690b76e"
+  "source_hash_sha256": "36e47c6609481fd7a9931679dfb318baf67c26d071aa6bf42e54cd8b6d56c6b2",
+  "artifactbundle_url": "https://github.com/DePasqualeOrg/swift-tokenizers/releases/download/tokenizers-rust-0.9.0/TokenizersRust-0.9.0.artifactbundle.zip",
+  "checksum": "25a9972c4c79a267500bfde5f4e9698b90168d9f2e3c327486892b89fdaf2a81"
 }

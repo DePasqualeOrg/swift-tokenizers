@@ -8,7 +8,7 @@ Swift Tokenizers requires Swift 6.2 or newer (Xcode 26 on Apple platforms) and s
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/DePasqualeOrg/swift-tokenizers.git", from: "0.5.0")
+    .package(url: "https://github.com/DePasqualeOrg/swift-tokenizers.git", from: "0.9.0")
 ]
 ```
 
@@ -123,7 +123,7 @@ Version 0.9 moves to version 1 of the Rust `tokenizers` library, which changes t
 
 ### Removed encoding metadata
 
-Version 1's encodings no longer carry token offsets, word indices, sequence indices, or special-token masks. `encodeWithMetadata`, `encodeBatchWithMetadata`, `TokenizerEncoding`, `OffsetSpan`, and `OffsetUnit` are therefore removed. Use `encode` for token IDs and `tokenize` for token strings, or stay on 0.8 if you need offsets.
+Version 1's encodings no longer carry token offsets, word indices, sequence indices, or special-token masks. `encodeWithMetadata`, `encodeBatchWithMetadata`, `TokenizerEncoding`, `OffsetSpan`, and `OffsetUnit` are therefore removed. Use `encode` for token IDs and `tokenize` for token strings, or stay on 0.8 with `.upToNextMinor(from: "0.8.0")` if you need offsets.
 
 ### Throwing API
 
