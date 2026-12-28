@@ -22,12 +22,10 @@ regex = "1"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 thiserror = "2.0"
-# Held at 0.22: 0.23 leaks special tokens such as Llama-2's `<s>` into decoded
-# text, and 1.0 has no offsets, word ids, special-token masks or overflow, which
-# this package exposes. See "The `tokenizers` 0.22 hold" in docs/rust-release.md.
-# TODO: move to 1.x once its encodings carry these again.
-tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
-# `macro-scaffolding` is a uniffi default feature (since 0.32.2) that makes the
+# Every model and component a `tokenizer.json` can name; writing one back out
+# (`serialize`) and Hub downloads (`http`) stay off.
+tokenizers = { version = "1.0.1", default-features = false, features = ["bpe", "convert", "normalizers", "parallelism", "regex", "unicode-scripts", "unigram", "wordlevel", "wordpiece"] }
+# `macro-scaffolding` is a uniffi default feature (since 0.33) that makes the
 # export macros emit the Rust scaffolding; `default-features = false` must
 # re-enable it or every exported item compiles to dead code.
 uniffi = { version = "0.33", default-features = false, features = ["macro-scaffolding"] }

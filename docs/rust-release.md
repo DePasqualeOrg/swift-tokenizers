@@ -33,14 +33,11 @@ The wrapper goes through one post-bindgen step: `regenerate-wrapper.sh` and `che
 
 The `[patch.crates-io]` block in `rust/Cargo.toml` pins a uniffi-rs fork that adds two Swift bindgen visibility options, `implementation_only_ffi_module_import` and `internal_ffi_converter_helpers`. `rust/uniffi.toml` sets both, which keeps the lower-level Rust FFI module and its converter helpers out of the generated wrapper's public Swift interface. The pinned revision must stay identical to swift-hf-api's: both packages patch the same crates, and a mismatch means the two artifactbundles are built against different bindgen behavior. **TODO:** drop the block and use the plain `uniffi` dependency once these options ship in a uniffi-rs release.
 
-## The `tokenizers` 0.22 hold
+## Updating the `tokenizers` crate
 
-The `tokenizers` crate is deliberately held at 0.22, because neither newer line works for this package:
+Run the full Swift test suite, not only the crate's unit tests. The Llama-2 edge cases in `Tests/TokenizersTests` (`enterprise-explorers/Llama-2-7b-chat-coreml`) catch special tokens leaking into decoded chat text, which a clean build and the Rust tests do not: 0.23 did this with tokens declared both `special: true` and `normalized: true`, such as Llama-2's `<s>`.
 
-- **0.23.0–0.23.2** do not skip an added token declared with both `special: true` and `normalized: true` when decoding with `skip_special_tokens=true`, so Llama-2's `<s>` (and any similarly declared special token) leaks into decoded chat text. Since upstream [PR #1995](https://github.com/huggingface/tokenizers/pull/1995), `simple_id_to_token` returns the token's normalized form, which `decode` looks up in `special_tokens_set`, where only the original spelling is stored. `is_special_token()` still answers correctly for the original spelling, so only a decode round trip catches it.
-- **1.0** decides by the token's own `special` flag, which fixes that, but its `Encoding` holds only ids, type ids and the attention mask. Offsets, word ids, token strings, special-token masks and overflowing encodings are missing, and `encodeWithMetadata` exposes them. Upstream's [roadmap](https://huggingface.co/docs/tokenizers/roadmap) lists what is planned. The API is also new throughout, so moving means rewriting `rust/src/core/tokenizer_core.rs` and the loading code.
-
-**Before bumping past 0.22:** check that 1.x encodings carry this data again, then run the full Swift test suite. The Llama-2 edge cases in `Tests/TokenizersTests` (`enterprise-explorers/Llama-2-7b-chat-coreml`) are the canary for the decoding bug: the crate's own unit tests and a clean build both stayed green while 19 assertions failed there. Do not work around the bug in a fork by forcing `normalized: false`, which changes what the token matches during encoding.
+The 1.x encodings hold only ids, type ids and the attention mask, so this package exposes token ids and has no offsets, word indices or special-token masks. Upstream's [roadmap](https://huggingface.co/docs/tokenizers/roadmap) lists what is planned.
 
 ## Overview of `rust-release.yml`
 

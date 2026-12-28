@@ -28,7 +28,7 @@ jobs:
                       xcode: "26.5"
         runs-on: ${{ matrix.os }}
         steps:
-            - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
             - uses: ./.github/actions/select-xcode
               with:
                   version: ${{ matrix.xcode }}
@@ -52,7 +52,7 @@ jobs:
         name: Test (Rust built from source)
         runs-on: macos-latest
         steps:
-            - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
             - uses: ./.github/actions/select-xcode
 
@@ -63,7 +63,7 @@ jobs:
                   echo "version=$version" >> "$GITHUB_OUTPUT"
 
             - name: Install Rust toolchain
-              uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+              uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
               with:
                   toolchain: ${{ steps.rust-toolchain.outputs.version }}
                   targets: aarch64-apple-darwin,x86_64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
@@ -127,7 +127,7 @@ jobs:
                 # behave the same as on a regular Linux runner.
                 shell: bash
         steps:
-            - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
             - name: Read Rust toolchain version
               id: rust-toolchain
@@ -178,10 +178,10 @@ jobs:
         outputs:
             should-run: ${{ steps.filter.outputs.relevant }}
         steps:
-            - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
             - id: filter
-              uses: dorny/paths-filter@fbd0ab8f3e69293af611ebaee6363fc25e6d187d # v4.0.1
+              uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
               with:
                   filters: |
                       relevant:
@@ -207,7 +207,7 @@ jobs:
             github.event_name != 'pull_request'
             || needs.wrapper-drift-changes.outputs.should-run == 'true'
         steps:
-            - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
             - uses: ./.github/actions/select-xcode
 
@@ -218,7 +218,7 @@ jobs:
                   echo "version=$version" >> "$GITHUB_OUTPUT"
 
             - name: Install Rust toolchain
-              uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+              uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
               with:
                   toolchain: ${{ steps.rust-toolchain.outputs.version }}
                   targets: aarch64-apple-darwin
@@ -230,7 +230,7 @@ jobs:
         name: Documentation
         runs-on: macos-latest
         steps:
-            - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
             - uses: ./.github/actions/select-xcode
 
@@ -241,7 +241,7 @@ jobs:
         name: Lint
         runs-on: macos-latest
         steps:
-            - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
             - uses: ./.github/actions/select-xcode
 
@@ -260,7 +260,7 @@ jobs:
         name: Rust pin guard
         runs-on: ubuntu-latest
         steps:
-            - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
             - name: Check Rust source hash against rust/Pin.json
               run: bash scripts/rust/release/check-pin.sh

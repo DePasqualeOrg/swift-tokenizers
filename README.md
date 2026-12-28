@@ -32,22 +32,14 @@ let tokenizer = try await AutoTokenizer.from(directory: localDirectory)
 
 ### Encoding and Decoding
 
-Use `encode` when you only need token IDs:
+Use `encode` to get token IDs and `decode` to turn them back into text:
 
 ```swift
 let tokenIds = try tokenizer.encode(text: "The quick brown fox")
 let text = try tokenizer.decode(tokenIds: tokenIds)
 ```
 
-Use `encodeWithMetadata` when you need the richer encoding data, including token strings, masks, sequence indices, word indices, and offset spans:
-
-```swift
-let encoding = try tokenizer.encodeWithMetadata(text: "The quick brown fox")
-let tokenIds = encoding.tokenIds
-let firstTokenSpan = encoding.offsetSpan(forTokenIndex: 0)
-```
-
-`encode`, `decode`, `tokenize`, `encodeBatch`, and the `*WithMetadata` variants throw `TokenizerError` on failure (invalid token IDs, configuration mismatches, internal Rust errors). Wrap calls in `do/catch` when you want to surface specific cases:
+`encode`, `decode`, `tokenize`, and `encodeBatch` throw `TokenizerError` on failure (invalid token IDs, configuration mismatches, internal Rust errors). Wrap calls in `do/catch` when you want to surface specific cases:
 
 ```swift
 do {
@@ -119,9 +111,23 @@ let tokens = try tokenizer.applyChatTemplate(
 
 ## Migration
 
+### Version 1 of the Rust library
+
+Version 0.9 moves to version 1 of the Rust `tokenizers` library, which changes the following:
+
+- `tokenize` returns the vocabulary's string for every token. For Unigram models, text outside the vocabulary now appears as the unknown token instead of the source text, and a token that absorbs surrounding whitespace no longer includes it.
+- Decoding writes an added token that `tokenizer.json` marks as `normalized` in its normalized form. Llama 2 gives `<s> Hello </s>` instead of `<s> Hello</s>`, and a lowercasing tokenizer returns such a token in lowercase.
+- Byte-level BPE models always decode to text, even when `tokenizer.json` names no decoder.
+- Patterns in `tokenizer.json` follow Oniguruma's rules, as in Python, so `^` and `$` match at every line.
+- A few unusual component combinations are refused when loading, such as a `ByteLevel` pre-tokenizer with `add_prefix_space` inside a `Sequence`.
+
+### Removed encoding metadata
+
+Version 1's encodings no longer carry token offsets, word indices, sequence indices, or special-token masks. `encodeWithMetadata`, `encodeBatchWithMetadata`, `TokenizerEncoding`, `OffsetSpan`, and `OffsetUnit` are therefore removed. Use `encode` for token IDs and `tokenize` for token strings, or stay on 0.8 if you need offsets.
+
 ### Throwing API
 
-`Tokenizer.encode`, `decode`, `tokenize`, `encodeBatch`, and the `*WithMetadata` variants now throw `TokenizerError` instead of silently returning empty results on failure. Add `try` to existing call sites:
+`Tokenizer.encode`, `decode`, `tokenize`, and `encodeBatch` now throw `TokenizerError` instead of silently returning empty results on failure. Add `try` to existing call sites:
 
 ```swift
 // Before

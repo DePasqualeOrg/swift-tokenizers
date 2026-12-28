@@ -75,37 +75,6 @@ package final class RustTokenizer: Sendable {
         }
     }
 
-    package func encodeWithMetadata(
-        text: String,
-        textPair: String?,
-        addSpecialTokens: Bool,
-        offsetUnit: OffsetUnit
-    ) throws(TokenizerError) -> TokenizerEncoding {
-        try bridgeFFIErrors {
-            try inner.encodeWithMetadata(
-                text: text,
-                textPair: textPair,
-                addSpecialTokens: addSpecialTokens,
-                offsetUnit: offsetUnit.ffi
-            ).materialized
-        }
-    }
-
-    package func encodeBatchWithMetadata(
-        _ inputs: [(text: String, textPair: String?)],
-        addSpecialTokens: Bool,
-        offsetUnit: OffsetUnit
-    ) throws(TokenizerError) -> [TokenizerEncoding] {
-        let ffiInputs = inputs.map { TokenizersFFI.EncodeInput(text: $0.text, textPair: $0.textPair) }
-        return try bridgeFFIErrors {
-            try inner.encodeBatchWithMetadata(
-                inputs: ffiInputs,
-                addSpecialTokens: addSpecialTokens,
-                offsetUnit: offsetUnit.ffi
-            ).map { $0.materialized }
-        }
-    }
-
     package func decode(tokenIds: [Int], skipSpecialTokens: Bool) throws(TokenizerError) -> String {
         // Reject out-of-range IDs at the boundary. Rust's tokenizer API takes
         // `u32`, so anything below `0` is semantically invalid; the FFI bridge
@@ -191,58 +160,6 @@ private func bridgeFFIErrors<T>(_ body: () throws -> T) throws(TokenizerError) -
         throw error
     } catch {
         throw Tokenizers.TokenizerError.internalError(error.localizedDescription)
-    }
-}
-
-private extension OffsetUnit {
-    var ffi: TokenizersFFI.OffsetUnit {
-        switch self {
-        case .utf8: .utf8
-        case .unicodeScalar: .unicodeScalar
-        }
-    }
-
-    init(_ ffi: TokenizersFFI.OffsetUnit) {
-        self =
-            switch ffi {
-            case .utf8: .utf8
-            case .unicodeScalar: .unicodeScalar
-            }
-    }
-}
-
-private extension TokenizersFFI.OffsetSpan {
-    var bridged: OffsetSpan {
-        OffsetSpan(start: Int(start), end: Int(end))
-    }
-}
-
-private extension TokenizersFFI.EncodingMetadata {
-    func materialized(overflowEncodings: [TokenizerEncoding] = []) -> TokenizerEncoding {
-        TokenizerEncoding(
-            tokenIds: tokenIds.map(Int.init),
-            tokenTypeIds: tokenTypeIds.map(Int.init),
-            tokens: tokens,
-            wordIndices: wordIndices.map { $0.map(Int.init) },
-            offsetSpans: offsetSpans.map(\.bridged),
-            specialTokensMask: specialTokensMask.map(Int.init),
-            attentionMask: attentionMask.map(Int.init),
-            sequenceIndices: sequenceIndices.map { $0.map(Int.init) },
-            sequenceCount: Int(sequenceCount),
-            overflowEncodings: overflowEncodings,
-            offsetUnit: OffsetUnit(offsetUnit)
-        )
-    }
-}
-
-private extension TokenizersFFI.Encoding {
-    /// Materializes the public `TokenizerEncoding`. Per the Option B flattening
-    /// documented on `Encoding` in `rust/src/core/uniffi_api.rs`, child
-    /// encodings never carry their own overflow children, so each child uses
-    /// the default empty `overflowEncodings: []`.
-    var materialized: TokenizerEncoding {
-        let overflowEncodings = overflowing.map { $0.materialized() }
-        return primary.materialized(overflowEncodings: overflowEncodings)
     }
 }
 

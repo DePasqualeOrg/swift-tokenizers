@@ -16,13 +16,6 @@ let tokenIds = try tokenizer.encode(text: "The quick brown fox")
 let text = try tokenizer.decode(tokenIds: tokenIds)
 ```
 
-For richer encoding metadata – token strings, masks, sequence indices, word indices, offset spans – use ``Tokenizer/encodeWithMetadata(text:addSpecialTokens:offsetUnit:)``:
-
-```swift
-let encoding = try tokenizer.encodeWithMetadata(text: "The quick brown fox")
-let firstTokenSpan = encoding.offsetSpan(forTokenIndex: 0)
-```
-
 Apply a chat template to format conversation messages into a token sequence:
 
 ```swift
@@ -41,12 +34,6 @@ let encoded = try tokenizer.applyChatTemplate(messages: messages)
 ### Tokenizer Protocol
 
 - ``Tokenizer``
-
-### Encoding
-
-- ``TokenizerEncoding``
-- ``OffsetSpan``
-- ``OffsetUnit``
 
 ### Chat Templates
 

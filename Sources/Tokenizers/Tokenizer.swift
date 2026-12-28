@@ -152,213 +152,6 @@ package enum JSONBridge {
     }
 }
 
-/// Units used by token offset spans in a metadata-rich encoding.
-public enum OffsetUnit: String, Codable, Sendable {
-    /// Offsets are UTF-8 byte positions in the original input.
-    case utf8
-    /// Offsets are Unicode scalar positions in the original input, matching Rust/Python "char" offsets rather than Swift `Character` indices.
-    case unicodeScalar
-}
-
-/// A half-open offset span associated with a token, expressed in its encoding's `OffsetUnit`.
-///
-/// The span values are positions in the original input expressed in `OffsetUnit` (UTF-8 bytes or
-/// Unicode scalars). They are *not* directly usable to index into a Swift `String`, whose natural
-/// indices address extended grapheme clusters. To slice the original text, index into the matching
-/// view: `text.utf8` for `.utf8` offsets or `text.unicodeScalars` for `.unicodeScalar` offsets.
-public struct OffsetSpan: Codable, Equatable, Sendable {
-    /// Inclusive lower bound of the span, in the encoding's `OffsetUnit`.
-    public let start: Int
-    /// Exclusive upper bound of the span, in the encoding's `OffsetUnit`.
-    public let end: Int
-
-    /// Creates a span covering `start..<end`.
-    public init(start: Int, end: Int) {
-        self.start = start
-        self.end = end
-    }
-
-    /// The span as a half-open `Range<Int>` in the encoding's `OffsetUnit`.
-    ///
-    /// This range is not a `Range<String.Index>` — see the type's documentation for how to slice
-    /// the original input correctly.
-    public var range: Range<Int> {
-        start..<end
-    }
-}
-
-/// A metadata-rich tokenizer encoding.
-public struct TokenizerEncoding: Codable, Equatable, Sendable {
-    /// Numeric vocabulary IDs for each token.
-    public let tokenIds: [Int]
-    /// Token type IDs (segment IDs) for each token. Used by sentence-pair models; typically `0` for single-sequence input.
-    public let tokenTypeIds: [Int]
-    /// The subword token strings produced by the tokenizer, parallel to `tokenIds`.
-    public let tokens: [String]
-    /// Pre-tokenizer word indices associated with each token. Special tokens and tokens without an input word have `nil`.
-    public let wordIndices: [Int?]
-    /// Span in the original input covered by each token, expressed in `offsetUnit`. Special tokens have a zero-length span.
-    public let offsetSpans: [OffsetSpan]
-    /// Per-token mask whose value is `1` for special tokens added by the tokenizer and `0` otherwise.
-    public let specialTokensMask: [Int]
-    /// Per-token attention mask whose value is `1` for real tokens and `0` for padding.
-    public let attentionMask: [Int]
-    /// Index of the input sequence each token belongs to. `nil` for tokens that are not associated with any input sequence.
-    public let sequenceIndices: [Int?]
-    /// Number of distinct input sequences represented in this encoding (typically `1`, or `2` for sentence-pair input).
-    public let sequenceCount: Int
-    /// Additional encodings produced when the input was truncated and the tokenizer is configured to return overflow.
-    public let overflowEncodings: [TokenizerEncoding]
-    /// Unit used by every value in `offsetSpans`.
-    public let offsetUnit: OffsetUnit
-
-    /// Creates an encoding from already-extracted backend output.
-    public init(
-        tokenIds: [Int],
-        tokenTypeIds: [Int],
-        tokens: [String],
-        wordIndices: [Int?],
-        offsetSpans: [OffsetSpan],
-        specialTokensMask: [Int],
-        attentionMask: [Int],
-        sequenceIndices: [Int?],
-        sequenceCount: Int,
-        overflowEncodings: [TokenizerEncoding] = [],
-        offsetUnit: OffsetUnit = .unicodeScalar
-    ) {
-        self.tokenIds = tokenIds
-        self.tokenTypeIds = tokenTypeIds
-        self.tokens = tokens
-        self.wordIndices = wordIndices
-        self.offsetSpans = offsetSpans
-        self.specialTokensMask = specialTokensMask
-        self.attentionMask = attentionMask
-        self.sequenceIndices = sequenceIndices
-        self.sequenceCount = sequenceCount
-        self.overflowEncodings = overflowEncodings
-        self.offsetUnit = offsetUnit
-    }
-
-    /// `true` when the encoding contains no tokens.
-    public var isEmpty: Bool {
-        tokenIds.isEmpty
-    }
-
-    /// Total number of tokens in the encoding, including special tokens.
-    public var count: Int {
-        tokenIds.count
-    }
-
-    /// Returns the offset span for the token at `tokenIndex`, or `nil` if the index is out of range or the token is not associated with any input sequence.
-    public func offsetSpan(forTokenIndex tokenIndex: Int) -> OffsetSpan? {
-        guard sequenceIndex(forTokenIndex: tokenIndex) != nil else { return nil }
-        guard tokenIndex >= 0, tokenIndex < offsetSpans.count else { return nil }
-        return offsetSpans[tokenIndex]
-    }
-
-    /// Returns the input sequence index the token at `tokenIndex` belongs to, or `nil` if the index is out of range or the token is not associated with any input sequence.
-    public func sequenceIndex(forTokenIndex tokenIndex: Int) -> Int? {
-        guard tokenIndex >= 0, tokenIndex < sequenceIndices.count else { return nil }
-        return sequenceIndices[tokenIndex]
-    }
-
-    /// Returns the pre-tokenizer word index for the token at `tokenIndex`, or `nil` if the index is out of range, the token is not associated with any input sequence, or the token has no source word (for example, a special token).
-    public func wordIndex(forTokenIndex tokenIndex: Int) -> Int? {
-        guard sequenceIndex(forTokenIndex: tokenIndex) != nil else { return nil }
-        guard tokenIndex >= 0, tokenIndex < wordIndices.count else { return nil }
-        return wordIndices[tokenIndex]
-    }
-
-    /// Returns the input sequence index and offset span for the token at `tokenIndex`, or `nil` if the index is out of range or the token is not associated with any input sequence.
-    ///
-    /// Mirrors the upstream Rust `token_to_chars(token) -> Option<(sequence_id, offsets)>` API.
-    public func tokenInfo(forTokenIndex tokenIndex: Int) -> (sequenceIndex: Int, span: OffsetSpan)? {
-        guard let sequenceIndex = sequenceIndex(forTokenIndex: tokenIndex) else { return nil }
-        guard tokenIndex >= 0, tokenIndex < offsetSpans.count else { return nil }
-        return (sequenceIndex, offsetSpans[tokenIndex])
-    }
-
-    /// Returns the input sequence index and pre-tokenizer word index for the token at `tokenIndex`, or `nil` if the index is out of range, the token is not associated with any input sequence, or the token has no source word.
-    ///
-    /// Mirrors the upstream Rust `token_to_word(token) -> Option<(sequence_id, word)>` API.
-    public func wordInfo(forTokenIndex tokenIndex: Int) -> (sequenceIndex: Int, wordIndex: Int)? {
-        guard let sequenceIndex = sequenceIndex(forTokenIndex: tokenIndex) else { return nil }
-        guard tokenIndex >= 0, tokenIndex < wordIndices.count else { return nil }
-        guard let wordIndex = wordIndices[tokenIndex] else { return nil }
-        return (sequenceIndex, wordIndex)
-    }
-
-    /// Returns the index of the first token in the given sequence whose offset span contains `offsetValue`, or `nil` if no token does.
-    ///
-    /// `offsetValue` is interpreted in the encoding's `offsetUnit`. The `sequenceIndex` argument is required
-    /// because the same offset value can refer to different positions in different input sequences (matching the
-    /// upstream Rust `char_to_token(pos, sequence_id)` API).
-    public func tokenIndex(containingOffset offsetValue: Int, sequenceIndex: Int) -> Int? {
-        offsetSpans.indices.first { tokenIndex in
-            guard sequenceIndices.indices.contains(tokenIndex), sequenceIndices[tokenIndex] == sequenceIndex else {
-                return false
-            }
-            let offset = offsetSpans[tokenIndex]
-            return offsetValue >= offset.start && offsetValue < offset.end
-        }
-    }
-
-    /// Returns the pre-tokenizer word index that contains `offsetValue` in the given sequence, or `nil` if no token covers that offset.
-    ///
-    /// `offsetValue` is interpreted in the encoding's `offsetUnit`.
-    public func wordIndex(containingOffset offsetValue: Int, sequenceIndex: Int) -> Int? {
-        guard let tokenIndex = tokenIndex(containingOffset: offsetValue, sequenceIndex: sequenceIndex) else {
-            return nil
-        }
-        return wordIndex(forTokenIndex: tokenIndex)
-    }
-
-    /// Returns the contiguous half-open range of token indices produced from `wordIndex` in the given sequence, or `nil` if no token maps to that word.
-    ///
-    /// Mirrors the upstream Rust `word_to_tokens(word, sequence_id)` API.
-    public func tokenRange(forWordIndex wordIndex: Int, sequenceIndex: Int) -> Range<Int>? {
-        var lower: Int?
-        var upper: Int?
-
-        for tokenIndex in wordIndices.indices {
-            guard sequenceIndices.indices.contains(tokenIndex), sequenceIndices[tokenIndex] == sequenceIndex else {
-                continue
-            }
-            guard wordIndices[tokenIndex] == wordIndex else {
-                continue
-            }
-            lower = min(lower ?? tokenIndex, tokenIndex)
-            upper = max(upper ?? (tokenIndex + 1), tokenIndex + 1)
-        }
-
-        guard let lower, let upper else {
-            return nil
-        }
-        return lower..<upper
-    }
-
-    /// Returns the offset span covering the original input range that produced `wordIndex` in the given sequence, or `nil` if no token maps to that word.
-    public func offsetSpan(forWordIndex wordIndex: Int, sequenceIndex: Int) -> OffsetSpan? {
-        guard let tokenRange = tokenRange(forWordIndex: wordIndex, sequenceIndex: sequenceIndex) else {
-            return nil
-        }
-        guard tokenRange.lowerBound < tokenRange.upperBound else {
-            return nil
-        }
-        guard
-            offsetSpans.indices.contains(tokenRange.lowerBound),
-            offsetSpans.indices.contains(tokenRange.upperBound - 1)
-        else {
-            return nil
-        }
-
-        return OffsetSpan(
-            start: offsetSpans[tokenRange.lowerBound].start,
-            end: offsetSpans[tokenRange.upperBound - 1].end
-        )
-    }
-}
-
 /// Overrides for selecting which chat template to use when applying chat formatting.
 public enum ChatTemplateOverride: Sendable {
     /// A Jinja template to use for the conversation.
@@ -386,7 +179,7 @@ public protocol Tokenizer: Sendable {
     ///
     /// - Parameters:
     ///   - text: Primary text to encode.
-    ///   - textPair: Secondary text for sentence-pair models, or `nil` for single-sequence encoding. Maps to Rust `EncodeInput::Dual` when supplied.
+    ///   - textPair: Secondary text for sentence-pair models, or `nil` for single-sequence encoding. Maps to Rust `Input::Pair` when supplied.
     ///   - addSpecialTokens: When `true`, applies the tokenizer's post-processor so that any required special tokens (such as bos/eos) are inserted.
     /// - Throws: ``TokenizerError`` if encoding fails.
     /// - Returns: Vocabulary IDs for the encoded input.
@@ -400,36 +193,6 @@ public protocol Tokenizer: Sendable {
     /// - Throws: ``TokenizerError`` if any entry fails to encode.
     /// - Returns: One token-ID array per input, in the same order.
     func encodeBatch(_ inputs: [(text: String, textPair: String?)], addSpecialTokens: Bool) throws(TokenizerError) -> [[Int]]
-
-    /// Encodes `text` (optionally paired with a second sequence) and returns a ``TokenizerEncoding`` containing token IDs along with token strings, masks, offset spans, and word/sequence indices.
-    ///
-    /// - Parameters:
-    ///   - text: Primary text to encode.
-    ///   - textPair: Secondary text for sentence-pair models, or `nil` for single-sequence encoding.
-    ///   - addSpecialTokens: When `true`, applies the tokenizer's post-processor.
-    ///   - offsetUnit: Unit used by the returned offset spans.
-    /// - Throws: ``TokenizerError`` if encoding fails.
-    /// - Returns: Token IDs and associated metadata for the encoded input.
-    func encodeWithMetadata(
-        text: String,
-        textPair: String?,
-        addSpecialTokens: Bool,
-        offsetUnit: OffsetUnit
-    ) throws(TokenizerError) -> TokenizerEncoding
-
-    /// Encodes a batch of inputs in parallel and returns a ``TokenizerEncoding`` for each.
-    ///
-    /// - Parameters:
-    ///   - inputs: The batch of inputs.
-    ///   - addSpecialTokens: When `true`, applies the tokenizer's post-processor to every entry.
-    ///   - offsetUnit: Unit used by the returned offset spans.
-    /// - Throws: ``TokenizerError`` if any entry fails to encode.
-    /// - Returns: One ``TokenizerEncoding`` per input, in the same order.
-    func encodeBatchWithMetadata(
-        _ inputs: [(text: String, textPair: String?)],
-        addSpecialTokens: Bool,
-        offsetUnit: OffsetUnit
-    ) throws(TokenizerError) -> [TokenizerEncoding]
 
     /// Decodes a sequence of vocabulary IDs back to text.
     ///
@@ -543,36 +306,9 @@ public extension Tokenizer {
         try encode(text: text, textPair: nil, addSpecialTokens: addSpecialTokens)
     }
 
-    /// Single-sequence convenience: encodes `text` with metadata using ``OffsetUnit/unicodeScalar`` for offset spans.
-    func encodeWithMetadata(
-        text: String,
-        addSpecialTokens: Bool = true,
-        offsetUnit: OffsetUnit = .unicodeScalar
-    ) throws(TokenizerError) -> TokenizerEncoding {
-        try encodeWithMetadata(
-            text: text,
-            textPair: nil,
-            addSpecialTokens: addSpecialTokens,
-            offsetUnit: offsetUnit
-        )
-    }
-
     /// Single-sequence batch convenience: encodes each text without a pair sequence.
     func encodeBatch(texts: [String], addSpecialTokens: Bool = true) throws(TokenizerError) -> [[Int]] {
         try encodeBatch(texts.map { ($0, nil) }, addSpecialTokens: addSpecialTokens)
-    }
-
-    /// Single-sequence batch convenience: encodes each text with metadata.
-    func encodeBatchWithMetadata(
-        texts: [String],
-        addSpecialTokens: Bool = true,
-        offsetUnit: OffsetUnit = .unicodeScalar
-    ) throws(TokenizerError) -> [TokenizerEncoding] {
-        try encodeBatchWithMetadata(
-            texts.map { ($0, nil) },
-            addSpecialTokens: addSpecialTokens,
-            offsetUnit: offsetUnit
-        )
     }
 
     /// Allows the tokenizer to be invoked as a function, equivalent to calling ``encode(text:addSpecialTokens:)``.
@@ -714,32 +450,6 @@ package final class PreTrainedTokenizer: Sendable, Tokenizer, StreamingDecodeTok
 
     public func encodeBatch(_ inputs: [(text: String, textPair: String?)], addSpecialTokens: Bool) throws(TokenizerError) -> [[Int]] {
         try rustTokenizer.encodeBatch(inputs, addSpecialTokens: addSpecialTokens)
-    }
-
-    public func encodeWithMetadata(
-        text: String,
-        textPair: String?,
-        addSpecialTokens: Bool,
-        offsetUnit: OffsetUnit
-    ) throws(TokenizerError) -> TokenizerEncoding {
-        try rustTokenizer.encodeWithMetadata(
-            text: text,
-            textPair: textPair,
-            addSpecialTokens: addSpecialTokens,
-            offsetUnit: offsetUnit
-        )
-    }
-
-    public func encodeBatchWithMetadata(
-        _ inputs: [(text: String, textPair: String?)],
-        addSpecialTokens: Bool,
-        offsetUnit: OffsetUnit
-    ) throws(TokenizerError) -> [TokenizerEncoding] {
-        try rustTokenizer.encodeBatchWithMetadata(
-            inputs,
-            addSpecialTokens: addSpecialTokens,
-            offsetUnit: offsetUnit
-        )
     }
 
     public func decode(tokenIds: [Int], skipSpecialTokens: Bool) throws(TokenizerError) -> String {

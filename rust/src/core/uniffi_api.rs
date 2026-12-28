@@ -11,10 +11,7 @@ use serde_json::Value as JsonValue;
 use crate::core::error::CoreError;
 use crate::core::sidecars::{self, RuntimeConfiguration as CoreRuntimeConfiguration};
 use crate::core::template;
-use crate::core::tokenizer_core::{
-    EncodingMetadata as CoreEncodingMetadata, EncodingOffsetSpan as CoreEncodingOffsetSpan,
-    EncodingOffsetUnit, TokenizerCore,
-};
+use crate::core::tokenizer_core::TokenizerCore;
 use crate::core::tokenizer_json;
 
 /// Errors crossing the FFI boundary. The variant set mirrors `core::error::CoreError`
@@ -44,132 +41,8 @@ impl From<CoreError> for TokenizerError {
     }
 }
 
-/// Discriminant byte selecting which addressing scheme `EncodingMetadata::offset_spans`
-/// uses. Mirrors the public Swift `OffsetUnit` and the internal
-/// `core::tokenizer_core::EncodingOffsetUnit`.
-#[derive(Debug, Clone, Copy, Eq, PartialEq, uniffi::Enum)]
-pub enum OffsetUnit {
-    Utf8,
-    UnicodeScalar,
-}
-
-impl From<OffsetUnit> for EncodingOffsetUnit {
-    fn from(value: OffsetUnit) -> Self {
-        match value {
-            OffsetUnit::Utf8 => Self::Utf8,
-            OffsetUnit::UnicodeScalar => Self::UnicodeScalar,
-        }
-    }
-}
-
-impl From<EncodingOffsetUnit> for OffsetUnit {
-    fn from(value: EncodingOffsetUnit) -> Self {
-        match value {
-            EncodingOffsetUnit::Utf8 => Self::Utf8,
-            EncodingOffsetUnit::UnicodeScalar => Self::UnicodeScalar,
-        }
-    }
-}
-
-/// Half-open offset span associated with a token, expressed in the encoding's
-/// `OffsetUnit`.
-#[derive(Debug, Clone, uniffi::Record)]
-pub struct OffsetSpan {
-    pub start: u64,
-    pub end: u64,
-}
-
-impl From<&CoreEncodingOffsetSpan> for OffsetSpan {
-    fn from(span: &CoreEncodingOffsetSpan) -> Self {
-        Self {
-            start: span.start as u64,
-            end: span.end as u64,
-        }
-    }
-}
-
-/// Per-encoding payload carried by both the primary encoding and its overflow
-/// children. See `Encoding` for the recursion-flattening rationale.
-#[derive(Debug, uniffi::Record)]
-pub struct EncodingMetadata {
-    pub token_ids: Vec<i32>,
-    pub token_type_ids: Vec<i32>,
-    pub tokens: Vec<String>,
-    pub word_indices: Vec<Option<i32>>,
-    pub offset_spans: Vec<OffsetSpan>,
-    pub special_tokens_mask: Vec<i32>,
-    pub attention_mask: Vec<i32>,
-    pub sequence_indices: Vec<Option<i32>>,
-    pub sequence_count: u64,
-    pub offset_unit: OffsetUnit,
-}
-
-impl From<CoreEncodingMetadata> for EncodingMetadata {
-    fn from(metadata: CoreEncodingMetadata) -> Self {
-        // The `Encoding` Record is two-level flat (primary + Vec<children>);
-        // it has nowhere to put grandchildren. The upstream `tokenizers` crate
-        // never produces them today (its truncator yields children with empty
-        // `overflowing`), but this assert pins the invariant so a future
-        // upstream change becomes a loud test failure instead of silent data
-        // loss. See the `Encoding` doc comment for the migration path.
-        debug_assert!(
-            metadata.overflowing.is_empty(),
-            "EncodingMetadata::from is dropping a non-empty `overflowing` field; \
-             upstream `tokenizers` may now produce nested overflow chains. \
-             Switch the FFI to Option A (opaque Encoding object) per the \
-             comment on `Encoding` in this file.",
-        );
-        Self {
-            token_ids: metadata.ids,
-            token_type_ids: metadata.type_ids,
-            tokens: metadata.tokens,
-            word_indices: metadata.word_ids,
-            offset_spans: metadata.offsets.iter().map(OffsetSpan::from).collect(),
-            special_tokens_mask: metadata.special_tokens_mask,
-            attention_mask: metadata.attention_mask,
-            sequence_indices: metadata.sequence_ids,
-            sequence_count: metadata.n_sequences as u64,
-            offset_unit: metadata.offset_unit.into(),
-        }
-    }
-}
-
-/// Encoding modeling: Option B (flat DTO) per `docs/uniffi-migration.md`
-/// § "Encoding modeling". The upstream `tokenizers` crate populates
-/// `Encoding::overflowing` only via the truncator, which always produces
-/// children whose own `overflowing` field is empty — so the recursive shape in
-/// the public Swift `TokenizerEncoding` carries at most one level of nesting,
-/// and flattening is lossless. UniFFI Records cannot recursively contain
-/// themselves, which is why the ABI uses this two-level form. If a future
-/// upstream change ever populates a child's overflow, the Swift adapter will
-/// silently lose those grandchildren — switch to Option A (opaque object) at
-/// that point.
-#[derive(Debug, uniffi::Record)]
-pub struct Encoding {
-    pub primary: EncodingMetadata,
-    pub overflowing: Vec<EncodingMetadata>,
-}
-
-impl From<CoreEncodingMetadata> for Encoding {
-    fn from(mut metadata: CoreEncodingMetadata) -> Self {
-        // Take the parent's `overflowing` first, then map the children. Once
-        // `metadata.overflowing` is empty, the `debug_assert!` inside
-        // `EncodingMetadata::from` only fires for the *child* encodings handled
-        // here — exactly the case we want to catch (a grandchild we'd silently
-        // drop). The parent's own pass-through is no-op for the assert.
-        let overflowing = std::mem::take(&mut metadata.overflowing)
-            .into_iter()
-            .map(EncodingMetadata::from)
-            .collect();
-        Self {
-            primary: EncodingMetadata::from(metadata),
-            overflowing,
-        }
-    }
-}
-
 /// Pair of input texts for a single batch entry. Mirrors the
-/// `tokenizers::EncodeInput::Single` / `EncodeInput::Dual` shape.
+/// `tokenizers::Input::Single` / `Input::Pair` shape.
 #[derive(Debug, uniffi::Record)]
 pub struct EncodeInput {
     pub text: String,
@@ -388,22 +261,6 @@ impl Tokenizer {
             .encode(&text, text_pair.as_deref(), add_special_tokens)?)
     }
 
-    pub fn encode_with_metadata(
-        &self,
-        text: String,
-        text_pair: Option<String>,
-        add_special_tokens: bool,
-        offset_unit: OffsetUnit,
-    ) -> Result<Encoding, TokenizerError> {
-        let metadata = self.core.encode_with_metadata(
-            &text,
-            text_pair.as_deref(),
-            add_special_tokens,
-            offset_unit.into(),
-        )?;
-        Ok(metadata.into())
-    }
-
     pub fn encode_batch(
         &self,
         inputs: Vec<EncodeInput>,
@@ -414,24 +271,6 @@ impl Tokenizer {
             .map(|input| (input.text, input.text_pair))
             .collect();
         Ok(self.core.encode_batch(parsed_inputs, add_special_tokens)?)
-    }
-
-    pub fn encode_batch_with_metadata(
-        &self,
-        inputs: Vec<EncodeInput>,
-        add_special_tokens: bool,
-        offset_unit: OffsetUnit,
-    ) -> Result<Vec<Encoding>, TokenizerError> {
-        let parsed_inputs = inputs
-            .into_iter()
-            .map(|input| (input.text, input.text_pair))
-            .collect();
-        let encodings = self.core.encode_batch_with_metadata(
-            parsed_inputs,
-            add_special_tokens,
-            offset_unit.into(),
-        )?;
-        Ok(encodings.into_iter().map(Encoding::from).collect())
     }
 
     pub fn decode(

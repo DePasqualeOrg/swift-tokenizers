@@ -44,16 +44,16 @@ fn load_tokenizer(
     bytes: &[u8],
     tokenizer_data: &mut Option<JsonValue>,
 ) -> Result<Tokenizer, CoreError> {
-    if let Ok(tokenizer) = Tokenizer::from_bytes(bytes) {
+    if let Ok(tokenizer) = tokenizers::from_bytes(bytes) {
         return Ok(tokenizer);
     }
 
-    let tokenizer_data = tokenizer_data.get_or_insert_with(|| {
+    let tokenizer_data = tokenizer_data.insert(
         serde_json::from_slice(bytes)
-            .expect("fallback tokenizer JSON parse should match earlier load failure path")
-    });
+            .map_err(|err| CoreError::MismatchedConfig(err.to_string()))?,
+    );
     let tokenizer_bytes = prepare_tokenizer_bytes(tokenizer_data)?;
-    Tokenizer::from_bytes(&tokenizer_bytes)
+    tokenizers::from_bytes(&tokenizer_bytes)
         .map_err(|err| CoreError::MismatchedConfig(err.to_string()))
 }
 
@@ -166,6 +166,14 @@ mod tests {
 
         assert_eq!(artifacts.metadata.unknown_token.as_deref(), Some("<unk>"));
         assert_eq!(artifacts.tokenizer.token_to_id("<unk>"), Some(3));
+    }
+
+    #[test]
+    fn reports_invalid_json() {
+        assert!(matches!(
+            load_tokenizer(b"{", &mut None),
+            Err(CoreError::MismatchedConfig(_))
+        ));
     }
 
     #[test]

@@ -1,10 +1,10 @@
 // Copyright © Anthony DePasquale
 
 use minijinja::Environment;
-use serde::Serialize;
 use serde_json::Value as JsonValue;
+use std::collections::HashMap;
 use std::path::Path;
-use tokenizers::{EncodeInput, Encoding, InputSequence, Model, Tokenizer};
+use tokenizers::{DecodeOptions, EncodeOptions, Encoding, Input, Inputs, Tokenizer};
 
 use crate::core::error::CoreError;
 use crate::core::sidecars::{self, RuntimeConfiguration, TokenizerMetadata};
@@ -13,91 +13,9 @@ use crate::core::tokenizer_json::{self, TokenizerJsonArtifacts};
 
 pub(crate) struct TokenizerCore {
     tokenizer: Tokenizer,
+    declared_tokens: DeclaredTokens,
     environment: Environment<'static>,
     pub(crate) metadata: TokenizerMetadata,
-}
-
-/// Selects which addressing scheme `EncodingMetadata::offsets` uses. The
-/// FFI-facing UniFFI enum (`core::uniffi_api::OffsetUnit`) translates to and
-/// from this internal type.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) enum EncodingOffsetUnit {
-    Utf8,
-    UnicodeScalar,
-}
-
-#[derive(Debug, Eq, PartialEq, Serialize)]
-pub(crate) struct EncodingOffsetSpan {
-    pub(crate) start: usize,
-    pub(crate) end: usize,
-}
-
-#[derive(Debug, Serialize)]
-pub(crate) struct EncodingMetadata {
-    pub(crate) ids: Vec<i32>,
-    pub(crate) type_ids: Vec<i32>,
-    pub(crate) tokens: Vec<String>,
-    pub(crate) word_ids: Vec<Option<i32>>,
-    pub(crate) offsets: Vec<EncodingOffsetSpan>,
-    pub(crate) special_tokens_mask: Vec<i32>,
-    pub(crate) attention_mask: Vec<i32>,
-    pub(crate) sequence_ids: Vec<Option<i32>>,
-    pub(crate) n_sequences: usize,
-    pub(crate) overflowing: Vec<EncodingMetadata>,
-    pub(crate) offset_unit: EncodingOffsetUnit,
-}
-
-impl EncodingMetadata {
-    fn from_encoding(encoding: &Encoding, offset_unit: EncodingOffsetUnit) -> Self {
-        let special_tokens_mask: Vec<i32> = encoding
-            .get_special_tokens_mask()
-            .iter()
-            .map(|value| *value as i32)
-            .collect();
-        let offsets = encoding
-            .get_offsets()
-            .iter()
-            .map(|(start, end)| EncodingOffsetSpan {
-                start: *start,
-                end: *end,
-            })
-            .collect();
-
-        Self {
-            ids: encoding.get_ids().iter().map(|id| *id as i32).collect(),
-            type_ids: encoding
-                .get_type_ids()
-                .iter()
-                .map(|id| *id as i32)
-                .collect(),
-            tokens: encoding.get_tokens().to_vec(),
-            word_ids: encoding
-                .get_word_ids()
-                .iter()
-                .map(|id| id.map(|id| id as i32))
-                .collect(),
-            offsets,
-            special_tokens_mask,
-            attention_mask: encoding
-                .get_attention_mask()
-                .iter()
-                .map(|value| *value as i32)
-                .collect(),
-            sequence_ids: encoding
-                .get_sequence_ids()
-                .into_iter()
-                .map(|id| id.map(|id| id as i32))
-                .collect(),
-            n_sequences: encoding.n_sequences(),
-            overflowing: encoding
-                .get_overflowing()
-                .iter()
-                .map(|encoding| Self::from_encoding(encoding, offset_unit))
-                .collect(),
-            offset_unit,
-        }
-    }
 }
 
 impl TokenizerCore {
@@ -112,9 +30,12 @@ impl TokenizerCore {
         artifacts: TokenizerJsonArtifacts,
         runtime_configuration: RuntimeConfiguration,
     ) -> Result<Self, CoreError> {
-        let metadata = Self::metadata_from_artifacts(&artifacts, runtime_configuration);
+        let declared_tokens = DeclaredTokens::new(&artifacts.tokenizer);
+        let metadata =
+            Self::metadata_from_artifacts(&artifacts, &declared_tokens, runtime_configuration);
         Ok(Self {
             tokenizer: artifacts.tokenizer,
+            declared_tokens,
             environment: template::make_environment(),
             metadata,
         })
@@ -122,60 +43,32 @@ impl TokenizerCore {
 
     fn metadata_from_artifacts(
         artifacts: &TokenizerJsonArtifacts,
+        declared_tokens: &DeclaredTokens,
         runtime_configuration: RuntimeConfiguration,
     ) -> TokenizerMetadata {
-        let (base_vocab_size, total_vocab_size) = Self::vocab_sizes(&artifacts.tokenizer);
+        let tokenizer = &artifacts.tokenizer;
+        let resolve = |token: &Option<String>| {
+            token
+                .as_deref()
+                .and_then(|token| declared_tokens.id(tokenizer, token))
+        };
         TokenizerMetadata {
-            bos_token_id: resolve_token_id(
-                &artifacts.tokenizer,
-                runtime_configuration.bos_token.as_deref(),
-            ),
-            eos_token_id: resolve_token_id(
-                &artifacts.tokenizer,
-                runtime_configuration.eos_token.as_deref(),
-            ),
-            unknown_token_id: resolve_token_id(
-                &artifacts.tokenizer,
-                runtime_configuration.unknown_token.as_deref(),
-            ),
-            base_vocab_size,
-            total_vocab_size,
+            bos_token_id: resolve(&runtime_configuration.bos_token),
+            eos_token_id: resolve(&runtime_configuration.eos_token),
+            unknown_token_id: resolve(&runtime_configuration.unknown_token),
+            base_vocab_size: tokenizer.get_vocab_size(false),
+            total_vocab_size: tokenizer.get_vocab_size(true),
             runtime_configuration,
         }
     }
 
-    // Returns `(base, total)` where `base` is the model vocabulary size and
-    // `total` is `base` plus added tokens not already in the model.
-    //
-    // Upstream `Tokenizer::get_vocab_size(true)` allocates a fresh
-    // HashMap<String, u32> of the entire vocabulary just to call .len() on it,
-    // which is tens of milliseconds for large vocabs. The upstream `mod.rs`
-    // flags this with a `TODO ArthurZ THIS IS WRONG!` comment. We compute the
-    // total directly. Added vocabularies are small in practice, so the filter
-    // is cheap.
-    //
-    // TODO: when upstream resolves its TODO and `get_vocab_size(true)` becomes
-    // O(1), drop this custom path and call the upstream API directly.
-    fn vocab_sizes(tokenizer: &Tokenizer) -> (usize, usize) {
-        let model = tokenizer.get_model();
-        let base = model.get_vocab_size();
-        let added_vocab = tokenizer.get_added_vocabulary().get_vocab();
-        let unique_added = added_vocab
-            .keys()
-            .filter(|token| model.token_to_id(token).is_none())
-            .count();
-        (base, base + unique_added)
-    }
-
     pub(crate) fn tokenize(&self, text: &str) -> Result<Vec<String>, CoreError> {
-        // Use `encode` rather than `encode_fast`: upstream's `encode_fast` skips
-        // populating token strings (it returns `String::with_capacity(0)` for
-        // each token) as an optimization for callers that only need IDs.
-        let encoding = self
-            .tokenizer
-            .encode(text, false)
-            .map_err(|err| CoreError::Internal(err.to_string()))?;
-        Ok(encoding.get_tokens().to_vec())
+        let encoding = self.encode_one(text, None, false)?;
+        Ok(encoding
+            .ids()
+            .iter()
+            .filter_map(|id| self.declared_tokens.token(&self.tokenizer, *id))
+            .collect())
     }
 
     pub(crate) fn encode(
@@ -184,29 +77,8 @@ impl TokenizerCore {
         text_pair: Option<&str>,
         add_special_tokens: bool,
     ) -> Result<Vec<i32>, CoreError> {
-        let encoding = self
-            .tokenizer
-            .encode_fast(make_encode_input(text, text_pair), add_special_tokens)
-            .map_err(|err| CoreError::Internal(err.to_string()))?;
-        Ok(encoding.get_ids().iter().map(|id| *id as i32).collect())
-    }
-
-    pub(crate) fn encode_with_metadata(
-        &self,
-        text: &str,
-        text_pair: Option<&str>,
-        add_special_tokens: bool,
-        offset_unit: EncodingOffsetUnit,
-    ) -> Result<EncodingMetadata, CoreError> {
-        let input = make_encode_input(text, text_pair);
-        let encoding = match offset_unit {
-            EncodingOffsetUnit::Utf8 => self.tokenizer.encode(input, add_special_tokens),
-            EncodingOffsetUnit::UnicodeScalar => self
-                .tokenizer
-                .encode_char_offsets(input, add_special_tokens),
-        }
-        .map_err(|err| CoreError::Internal(err.to_string()))?;
-        Ok(EncodingMetadata::from_encoding(&encoding, offset_unit))
+        self.encode_one(text, text_pair, add_special_tokens)
+            .map(|encoding| signed_ids(&encoding))
     }
 
     pub(crate) fn encode_batch(
@@ -214,43 +86,36 @@ impl TokenizerCore {
         inputs: Vec<(String, Option<String>)>,
         add_special_tokens: bool,
     ) -> Result<Vec<Vec<i32>>, CoreError> {
-        let encode_inputs: Vec<EncodeInput<'_>> = inputs
-            .iter()
-            .map(|(text, pair)| make_encode_input(text, pair.as_deref()))
-            .collect();
-        let encodings = self
-            .tokenizer
-            .encode_batch_fast(encode_inputs, add_special_tokens)
-            .map_err(|err| CoreError::Internal(err.to_string()))?;
-        Ok(encodings
+        let inputs = inputs
             .into_iter()
-            .map(|encoding| encoding.get_ids().iter().map(|id| *id as i32).collect())
-            .collect())
+            .map(|(text, pair)| make_input(text, pair))
+            .collect();
+        let encodings = self.encode_inputs(Inputs::Batch(inputs), add_special_tokens)?;
+        Ok(encodings.iter().map(signed_ids).collect())
     }
 
-    pub(crate) fn encode_batch_with_metadata(
+    fn encode_one(
         &self,
-        inputs: Vec<(String, Option<String>)>,
+        text: &str,
+        text_pair: Option<&str>,
         add_special_tokens: bool,
-        offset_unit: EncodingOffsetUnit,
-    ) -> Result<Vec<EncodingMetadata>, CoreError> {
-        let encode_inputs: Vec<EncodeInput<'_>> = inputs
-            .iter()
-            .map(|(text, pair)| make_encode_input(text, pair.as_deref()))
-            .collect();
-        let encodings = match offset_unit {
-            EncodingOffsetUnit::Utf8 => self
-                .tokenizer
-                .encode_batch(encode_inputs, add_special_tokens),
-            EncodingOffsetUnit::UnicodeScalar => self
-                .tokenizer
-                .encode_batch_char_offsets(encode_inputs, add_special_tokens),
-        }
-        .map_err(|err| CoreError::Internal(err.to_string()))?;
-        Ok(encodings
-            .iter()
-            .map(|encoding| EncodingMetadata::from_encoding(encoding, offset_unit))
-            .collect())
+    ) -> Result<Encoding, CoreError> {
+        let input = make_input(text.to_owned(), text_pair.map(ToOwned::to_owned));
+        self.encode_inputs(Inputs::Single(input), add_special_tokens)?
+            .pop()
+            .ok_or_else(|| CoreError::Internal("the tokenizer returned no encoding".to_owned()))
+    }
+
+    fn encode_inputs(
+        &self,
+        inputs: Inputs,
+        add_special_tokens: bool,
+    ) -> Result<Vec<Encoding>, CoreError> {
+        let options = EncodeOptions::default().with_add_special_tokens(add_special_tokens);
+        self.tokenizer
+            .encode(inputs, &options)
+            .wait()
+            .map_err(|err| CoreError::Internal(err.to_string()))
     }
 
     pub(crate) fn decode(
@@ -267,21 +132,20 @@ impl TokenizerCore {
             })
             .collect::<Result<Vec<_>, _>>()?;
 
+        let options = DecodeOptions::default().with_skip_special_tokens(skip_special_tokens);
         self.tokenizer
-            .decode(&ids, skip_special_tokens)
+            .decode(&ids, &options)
             .map_err(|err| CoreError::Internal(err.to_string()))
     }
 
     pub(crate) fn convert_token_to_id(&self, token: &str) -> Option<i32> {
-        self.tokenizer
-            .token_to_id(token)
-            .map(|token_id| token_id as i32)
+        self.declared_tokens.id(&self.tokenizer, token)
     }
 
     pub(crate) fn convert_id_to_token(&self, token_id: i32) -> Option<String> {
         u32::try_from(token_id)
             .ok()
-            .and_then(|token_id| self.tokenizer.id_to_token(token_id))
+            .and_then(|token_id| self.declared_tokens.token(&self.tokenizer, token_id))
     }
 
     pub(crate) fn apply_chat_template(
@@ -305,20 +169,73 @@ impl TokenizerCore {
     }
 }
 
-fn resolve_token_id(tokenizer: &Tokenizer, token: Option<&str>) -> Option<i32> {
-    token
-        .and_then(|token| tokenizer.token_to_id(token))
-        .map(|token_id| token_id as i32)
+/// The added tokens that the tokenizer's own lookups know only by their normalized form,
+/// such as `▁<s>` for `<s>`, by the name `tokenizer.json` declares.
+struct DeclaredTokens {
+    tokens: HashMap<u32, String>,
+    /// Each declared name's ID, and for each normalized form the ID that the model itself
+    /// gives that string, if any.
+    ids: HashMap<String, Option<u32>>,
 }
 
-fn make_encode_input<'a>(text: &'a str, text_pair: Option<&'a str>) -> EncodeInput<'a> {
-    match text_pair {
-        Some(pair) => EncodeInput::Dual(
-            InputSequence::Raw(text.into()),
-            InputSequence::Raw(pair.into()),
-        ),
-        None => EncodeInput::Single(InputSequence::Raw(text.into())),
+impl DeclaredTokens {
+    fn new(tokenizer: &Tokenizer) -> Self {
+        let tokens: HashMap<u32, String> = tokenizer
+            .get_added_vocabulary()
+            .get_added_tokens_decoder()
+            .map(|(id, token)| (id, token.content))
+            .filter(|(id, content)| tokenizer.id_to_token(*id).as_ref() != Some(content))
+            .collect();
+        let mut ids: HashMap<String, Option<u32>> = tokens
+            .keys()
+            .filter_map(|id| tokenizer.id_to_token(*id))
+            .filter(|form| {
+                tokenizer
+                    .token_to_id(form)
+                    .is_some_and(|id| tokens.contains_key(&id))
+            })
+            .map(|form| (form, None))
+            .collect();
+        if !ids.is_empty() {
+            for (token, id) in tokenizer.get_vocab(false) {
+                if let Some(model_id) = ids.get_mut(&token) {
+                    *model_id = Some(id);
+                }
+            }
+        }
+        ids.extend(
+            tokens
+                .iter()
+                .map(|(id, content)| (content.clone(), Some(*id))),
+        );
+        Self { tokens, ids }
     }
+
+    fn token(&self, tokenizer: &Tokenizer, id: u32) -> Option<String> {
+        self.tokens
+            .get(&id)
+            .cloned()
+            .or_else(|| tokenizer.id_to_token(id))
+    }
+
+    fn id(&self, tokenizer: &Tokenizer, token: &str) -> Option<i32> {
+        self.ids
+            .get(token)
+            .copied()
+            .unwrap_or_else(|| tokenizer.token_to_id(token))
+            .map(|id| id as i32)
+    }
+}
+
+fn make_input(text: String, text_pair: Option<String>) -> Input {
+    match text_pair {
+        Some(pair) => Input::Pair(text, pair),
+        None => Input::Single(text),
+    }
+}
+
+fn signed_ids(encoding: &Encoding) -> Vec<i32> {
+    encoding.ids().iter().map(|id| *id as i32).collect()
 }
 
 #[cfg(test)]
@@ -343,64 +260,65 @@ mod tests {
         );
     }
 
-    #[test]
-    fn encodes_metadata_with_unicode_scalar_offsets() {
-        let directory = offline_fixture_directory();
-        let core = TokenizerCore::from_directory(&directory)
-            .unwrap_or_else(|error| panic!("failed to build tokenizer core: {error}"));
-
-        let encoding = core
-            .encode_with_metadata("hello world", None, true, EncodingOffsetUnit::UnicodeScalar)
-            .unwrap_or_else(|error| panic!("failed to encode metadata: {error}"));
-
-        assert_eq!(encoding.ids.len(), encoding.tokens.len());
-        assert_eq!(encoding.ids.len(), encoding.offsets.len());
-        assert!(
-            encoding
-                .offsets
-                .iter()
-                .any(|offset| offset.end > offset.start)
-        );
-        assert_eq!(encoding.offset_unit, EncodingOffsetUnit::UnicodeScalar);
-        for (offset, special_token) in encoding.offsets.iter().zip(&encoding.special_tokens_mask) {
-            if *special_token != 0 {
-                assert_eq!(offset, &EncodingOffsetSpan { start: 0, end: 0 });
-            }
-        }
-
-        let payload = serde_json::to_value(&encoding)
-            .unwrap_or_else(|error| panic!("failed to serialize encoding metadata: {error}"));
-        assert_eq!(payload["offset_unit"], "unicodeScalar");
-        assert_eq!(payload["n_sequences"], 1);
-        assert!(payload.get("type_ids").is_some());
-        assert!(payload.get("special_tokens_mask").is_some());
+    fn core_from_json(tokenizer_json: &JsonValue, eos_token: &str) -> TokenizerCore {
+        let directory =
+            std::env::temp_dir().join(format!("tokenizer-core-{}-{eos_token}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let config = serde_json::json!({ "eos_token": eos_token });
+        std::fs::write(directory.join("tokenizer.json"), tokenizer_json.to_string()).unwrap();
+        std::fs::write(directory.join("tokenizer_config.json"), config.to_string()).unwrap();
+        let core = TokenizerCore::from_directory(&directory);
+        std::fs::remove_dir_all(&directory).unwrap();
+        core.unwrap_or_else(|error| panic!("failed to build tokenizer core: {error}"))
     }
 
     #[test]
-    fn metadata_offset_unit_controls_offset_coordinates() {
-        let directory = offline_fixture_directory();
-        let core = TokenizerCore::from_directory(&directory)
-            .unwrap_or_else(|error| panic!("failed to build tokenizer core: {error}"));
-
-        let text = "hé";
-        let utf8 = core
-            .encode_with_metadata(text, None, false, EncodingOffsetUnit::Utf8)
-            .unwrap_or_else(|error| panic!("failed to encode utf8 metadata: {error}"));
-        let unicode_scalar = core
-            .encode_with_metadata(text, None, false, EncodingOffsetUnit::UnicodeScalar)
-            .unwrap_or_else(|error| panic!("failed to encode unicode-scalar metadata: {error}"));
-
-        assert_eq!(utf8.offset_unit, EncodingOffsetUnit::Utf8);
-        assert_eq!(
-            unicode_scalar.offset_unit,
-            EncodingOffsetUnit::UnicodeScalar
+    fn a_normalized_added_token_keeps_its_declared_name() {
+        let core = core_from_json(
+            &serde_json::json!({
+                "version": "1.0",
+                "added_tokens": [{
+                    "id": 4, "content": "[END]", "single_word": false, "lstrip": false,
+                    "rstrip": false, "normalized": true, "special": true
+                }, {
+                    "id": 5, "content": "a", "single_word": false, "lstrip": false,
+                    "rstrip": false, "normalized": true, "special": false
+                }],
+                "normalizer": { "type": "Prepend", "prepend": "▁" },
+                "pre_tokenizer": null,
+                "post_processor": null,
+                "decoder": null,
+                "model": {
+                    "type": "BPE", "unk_token": "<unk>",
+                    "vocab": { "<unk>": 0, "▁": 1, "b": 2, "▁a": 3 }, "merges": []
+                }
+            }),
+            "[END]",
         );
-        assert_ne!(utf8.offsets, unicode_scalar.offsets);
 
-        let utf8_end = utf8.offsets.iter().map(|offset| offset.end).max();
-        let unicode_scalar_end = unicode_scalar.offsets.iter().map(|offset| offset.end).max();
+        assert_eq!(core.convert_token_to_id("[END]"), Some(4));
+        assert_eq!(core.convert_id_to_token(4).as_deref(), Some("[END]"));
+        assert_eq!(core.metadata.eos_token_id, Some(4));
+        assert_eq!(core.convert_token_to_id("b"), Some(2));
+        // The normalized form of an added token is only what the model says it is.
+        assert_eq!(core.convert_token_to_id("▁[END]"), None);
+        assert_eq!(core.convert_token_to_id("a"), Some(5));
+        assert_eq!(core.convert_token_to_id("▁a"), Some(3));
+    }
 
-        assert_eq!(utf8_end, Some(text.len()));
-        assert_eq!(unicode_scalar_end, Some(text.chars().count()));
+    #[test]
+    fn a_large_batch_keeps_its_order() {
+        let core = TokenizerCore::from_directory(&offline_fixture_directory()).unwrap();
+        let texts: Vec<String> = (0..256).map(|index| "offline ".repeat(index + 1)).collect();
+        let inputs = texts.iter().map(|text| (text.clone(), None)).collect();
+
+        let batch = core.encode_batch(inputs, false).unwrap();
+
+        let single: Vec<_> = texts
+            .iter()
+            .map(|text| core.encode(text, None, false).unwrap())
+            .collect();
+        assert!(single.windows(2).all(|pair| pair[0] != pair[1]));
+        assert_eq!(batch, single);
     }
 }

@@ -619,10 +619,6 @@ public protocol TokenizerProtocol: AnyObject, Sendable {
     
     func encodeBatch(inputs: [EncodeInput], addSpecialTokens: Bool) throws  -> [[Int32]]
     
-    func encodeBatchWithMetadata(inputs: [EncodeInput], addSpecialTokens: Bool, offsetUnit: OffsetUnit) throws  -> [Encoding]
-    
-    func encodeWithMetadata(text: String, textPair: String?, addSpecialTokens: Bool, offsetUnit: OffsetUnit) throws  -> Encoding
-    
     func tokenize(text: String) throws  -> [String]
     
 }
@@ -794,31 +790,6 @@ open func encodeBatch(inputs: [EncodeInput], addSpecialTokens: Bool)throws  -> [
 })
 }
     
-open func encodeBatchWithMetadata(inputs: [EncodeInput], addSpecialTokens: Bool, offsetUnit: OffsetUnit)throws  -> [Encoding]  {
-    return try  FfiConverterSequenceTypeEncoding.lift(try rustCallWithError(FfiConverterTypeTokenizerError_lift) {
-        uniffiCallStatus in
-    uniffi_tokenizers_rust_fn_method_tokenizer_encode_batch_with_metadata(
-            self.uniffiCloneHandle(),
-        FfiConverterSequenceTypeEncodeInput.lower(inputs),
-        FfiConverterBool.lower(addSpecialTokens),
-        FfiConverterTypeOffsetUnit_lower(offsetUnit),uniffiCallStatus
-    )
-})
-}
-    
-open func encodeWithMetadata(text: String, textPair: String?, addSpecialTokens: Bool, offsetUnit: OffsetUnit)throws  -> Encoding  {
-    return try  FfiConverterTypeEncoding_lift(try rustCallWithError(FfiConverterTypeTokenizerError_lift) {
-        uniffiCallStatus in
-    uniffi_tokenizers_rust_fn_method_tokenizer_encode_with_metadata(
-            self.uniffiCloneHandle(),
-        FfiConverterString.lower(text),
-        FfiConverterOptionString.lower(textPair),
-        FfiConverterBool.lower(addSpecialTokens),
-        FfiConverterTypeOffsetUnit_lower(offsetUnit),uniffiCallStatus
-    )
-})
-}
-    
 open func tokenize(text: String)throws  -> [String]  {
     return try  FfiConverterSequenceString.lift(try rustCallWithError(FfiConverterTypeTokenizerError_lift) {
         uniffiCallStatus in
@@ -879,7 +850,7 @@ func FfiConverterTypeTokenizer_lift(_ handle: UInt64) throws -> Tokenizer {
 
 /**
  * Pair of input texts for a single batch entry. Mirrors the
- * `tokenizers::EncodeInput::Single` / `EncodeInput::Dual` shape.
+ * `tokenizers::Input::Single` / `Input::Pair` shape.
  */
 public struct EncodeInput: Equatable, Hashable {
     public var text: String
@@ -937,166 +908,6 @@ func FfiConverterTypeEncodeInput_lift(_ buf: RustBuffer) throws -> EncodeInput {
 }
 
 
-/**
- * Encoding modeling: Option B (flat DTO) per `docs/uniffi-migration.md`
- * § "Encoding modeling". The upstream `tokenizers` crate populates
- * `Encoding::overflowing` only via the truncator, which always produces
- * children whose own `overflowing` field is empty — so the recursive shape in
- * the public Swift `TokenizerEncoding` carries at most one level of nesting,
- * and flattening is lossless. UniFFI Records cannot recursively contain
- * themselves, which is why the ABI uses this two-level form. If a future
- * upstream change ever populates a child's overflow, the Swift adapter will
- * silently lose those grandchildren — switch to Option A (opaque object) at
- * that point.
- */
-public struct Encoding: Equatable, Hashable {
-    public var primary: EncodingMetadata
-    public var overflowing: [EncodingMetadata]
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(primary: EncodingMetadata, overflowing: [EncodingMetadata]) {
-        self.primary = primary
-        self.overflowing = overflowing
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension Encoding: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-struct FfiConverterTypeEncoding: FfiConverterRustBuffer {
-    typealias FfiType = RustBuffer
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Encoding {
-        return
-            try Encoding(
-                primary: FfiConverterTypeEncodingMetadata.read(from: &buf), 
-                overflowing: FfiConverterSequenceTypeEncodingMetadata.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: Encoding, into buf: inout [UInt8]) {
-        FfiConverterTypeEncodingMetadata.write(value.primary, into: &buf)
-        FfiConverterSequenceTypeEncodingMetadata.write(value.overflowing, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-func FfiConverterTypeEncoding_lift(_ buf: RustBuffer) throws -> Encoding {
-    return try FfiConverterTypeEncoding.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-@Sendable func FfiConverterTypeEncoding_lower(_ value: Encoding) -> RustBuffer {
-    return FfiConverterTypeEncoding.lower(value)
-}
-
-
-/**
- * Per-encoding payload carried by both the primary encoding and its overflow
- * children. See `Encoding` for the recursion-flattening rationale.
- */
-public struct EncodingMetadata: Equatable, Hashable {
-    public var tokenIds: [Int32]
-    public var tokenTypeIds: [Int32]
-    public var tokens: [String]
-    public var wordIndices: [Int32?]
-    public var offsetSpans: [OffsetSpan]
-    public var specialTokensMask: [Int32]
-    public var attentionMask: [Int32]
-    public var sequenceIndices: [Int32?]
-    public var sequenceCount: UInt64
-    public var offsetUnit: OffsetUnit
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(tokenIds: [Int32], tokenTypeIds: [Int32], tokens: [String], wordIndices: [Int32?], offsetSpans: [OffsetSpan], specialTokensMask: [Int32], attentionMask: [Int32], sequenceIndices: [Int32?], sequenceCount: UInt64, offsetUnit: OffsetUnit) {
-        self.tokenIds = tokenIds
-        self.tokenTypeIds = tokenTypeIds
-        self.tokens = tokens
-        self.wordIndices = wordIndices
-        self.offsetSpans = offsetSpans
-        self.specialTokensMask = specialTokensMask
-        self.attentionMask = attentionMask
-        self.sequenceIndices = sequenceIndices
-        self.sequenceCount = sequenceCount
-        self.offsetUnit = offsetUnit
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension EncodingMetadata: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-struct FfiConverterTypeEncodingMetadata: FfiConverterRustBuffer {
-    typealias FfiType = RustBuffer
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> EncodingMetadata {
-        return
-            try EncodingMetadata(
-                tokenIds: FfiConverterSequenceInt32.read(from: &buf), 
-                tokenTypeIds: FfiConverterSequenceInt32.read(from: &buf), 
-                tokens: FfiConverterSequenceString.read(from: &buf), 
-                wordIndices: FfiConverterSequenceOptionInt32.read(from: &buf), 
-                offsetSpans: FfiConverterSequenceTypeOffsetSpan.read(from: &buf), 
-                specialTokensMask: FfiConverterSequenceInt32.read(from: &buf), 
-                attentionMask: FfiConverterSequenceInt32.read(from: &buf), 
-                sequenceIndices: FfiConverterSequenceOptionInt32.read(from: &buf), 
-                sequenceCount: FfiConverterUInt64.read(from: &buf), 
-                offsetUnit: FfiConverterTypeOffsetUnit.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: EncodingMetadata, into buf: inout [UInt8]) {
-        FfiConverterSequenceInt32.write(value.tokenIds, into: &buf)
-        FfiConverterSequenceInt32.write(value.tokenTypeIds, into: &buf)
-        FfiConverterSequenceString.write(value.tokens, into: &buf)
-        FfiConverterSequenceOptionInt32.write(value.wordIndices, into: &buf)
-        FfiConverterSequenceTypeOffsetSpan.write(value.offsetSpans, into: &buf)
-        FfiConverterSequenceInt32.write(value.specialTokensMask, into: &buf)
-        FfiConverterSequenceInt32.write(value.attentionMask, into: &buf)
-        FfiConverterSequenceOptionInt32.write(value.sequenceIndices, into: &buf)
-        FfiConverterUInt64.write(value.sequenceCount, into: &buf)
-        FfiConverterTypeOffsetUnit.write(value.offsetUnit, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-func FfiConverterTypeEncodingMetadata_lift(_ buf: RustBuffer) throws -> EncodingMetadata {
-    return try FfiConverterTypeEncodingMetadata.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-@Sendable func FfiConverterTypeEncodingMetadata_lower(_ value: EncodingMetadata) -> RustBuffer {
-    return FfiConverterTypeEncodingMetadata.lower(value)
-}
-
-
 public struct NamedChatTemplate: Equatable, Hashable {
     public var name: String
     public var template: String
@@ -1150,66 +961,6 @@ func FfiConverterTypeNamedChatTemplate_lift(_ buf: RustBuffer) throws -> NamedCh
 #endif
 @Sendable func FfiConverterTypeNamedChatTemplate_lower(_ value: NamedChatTemplate) -> RustBuffer {
     return FfiConverterTypeNamedChatTemplate.lower(value)
-}
-
-
-/**
- * Half-open offset span associated with a token, expressed in the encoding's
- * `OffsetUnit`.
- */
-public struct OffsetSpan: Equatable, Hashable {
-    public var start: UInt64
-    public var end: UInt64
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(start: UInt64, end: UInt64) {
-        self.start = start
-        self.end = end
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension OffsetSpan: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-struct FfiConverterTypeOffsetSpan: FfiConverterRustBuffer {
-    typealias FfiType = RustBuffer
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OffsetSpan {
-        return
-            try OffsetSpan(
-                start: FfiConverterUInt64.read(from: &buf), 
-                end: FfiConverterUInt64.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: OffsetSpan, into buf: inout [UInt8]) {
-        FfiConverterUInt64.write(value.start, into: &buf)
-        FfiConverterUInt64.write(value.end, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-func FfiConverterTypeOffsetSpan_lift(_ buf: RustBuffer) throws -> OffsetSpan {
-    return try FfiConverterTypeOffsetSpan.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-@Sendable func FfiConverterTypeOffsetSpan_lower(_ value: OffsetSpan) -> RustBuffer {
-    return FfiConverterTypeOffsetSpan.lower(value)
 }
 
 
@@ -1466,78 +1217,6 @@ func FfiConverterTypeChatTemplateSource_lift(_ buf: RustBuffer) throws -> ChatTe
 #endif
 @Sendable func FfiConverterTypeChatTemplateSource_lower(_ value: ChatTemplateSource) -> RustBuffer {
     return FfiConverterTypeChatTemplateSource.lower(value)
-}
-
-
-
-/**
- * Discriminant byte selecting which addressing scheme `EncodingMetadata::offset_spans`
- * uses. Mirrors the public Swift `OffsetUnit` and the internal
- * `core::tokenizer_core::EncodingOffsetUnit`.
- */
-
-public enum OffsetUnit: Equatable, Hashable {
-    
-    case utf8
-    case unicodeScalar
-
-
-
-
-
-}
-
-#if compiler(>=6)
-extension OffsetUnit: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-struct FfiConverterTypeOffsetUnit: FfiConverterRustBuffer {
-    typealias FfiType = RustBuffer
-    typealias SwiftType = OffsetUnit
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OffsetUnit {
-        let variant: Int32 = try readInt(&buf)
-        switch variant {
-        
-        case 1: return .utf8
-        
-        case 2: return .unicodeScalar
-        
-        default: throw UniffiInternalError.unexpectedEnumCase
-        }
-    }
-
-    public static func write(_ value: OffsetUnit, into buf: inout [UInt8]) {
-        switch value {
-        
-        
-        case .utf8:
-            writeInt(&buf, Int32(1))
-        
-        
-        case .unicodeScalar:
-            writeInt(&buf, Int32(2))
-        
-        }
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-func FfiConverterTypeOffsetUnit_lift(_ buf: RustBuffer) throws -> OffsetUnit {
-    return try FfiConverterTypeOffsetUnit.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-@Sendable func FfiConverterTypeOffsetUnit_lower(_ value: OffsetUnit) -> RustBuffer {
-    return FfiConverterTypeOffsetUnit.lower(value)
 }
 
 
@@ -1805,58 +1484,6 @@ fileprivate struct FfiConverterSequenceTypeEncodeInput: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-fileprivate struct FfiConverterSequenceTypeEncoding: FfiConverterRustBuffer {
-    typealias FfiType = RustBuffer
-    typealias SwiftType = [Encoding]
-
-    public static func write(_ value: [Encoding], into buf: inout [UInt8]) {
-        let len = Int32(value.count)
-        writeInt(&buf, len)
-        for item in value {
-            FfiConverterTypeEncoding.write(item, into: &buf)
-        }
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [Encoding] {
-        let len: Int32 = try readInt(&buf)
-        var seq = [Encoding]()
-        seq.reserveCapacity(Int(len))
-        for _ in 0 ..< len {
-            seq.append(try FfiConverterTypeEncoding.read(from: &buf))
-        }
-        return seq
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-fileprivate struct FfiConverterSequenceTypeEncodingMetadata: FfiConverterRustBuffer {
-    typealias FfiType = RustBuffer
-    typealias SwiftType = [EncodingMetadata]
-
-    public static func write(_ value: [EncodingMetadata], into buf: inout [UInt8]) {
-        let len = Int32(value.count)
-        writeInt(&buf, len)
-        for item in value {
-            FfiConverterTypeEncodingMetadata.write(item, into: &buf)
-        }
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [EncodingMetadata] {
-        let len: Int32 = try readInt(&buf)
-        var seq = [EncodingMetadata]()
-        seq.reserveCapacity(Int(len))
-        for _ in 0 ..< len {
-            seq.append(try FfiConverterTypeEncodingMetadata.read(from: &buf))
-        }
-        return seq
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
 fileprivate struct FfiConverterSequenceTypeNamedChatTemplate: FfiConverterRustBuffer {
     typealias FfiType = RustBuffer
     typealias SwiftType = [NamedChatTemplate]
@@ -1875,58 +1502,6 @@ fileprivate struct FfiConverterSequenceTypeNamedChatTemplate: FfiConverterRustBu
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeNamedChatTemplate.read(from: &buf))
-        }
-        return seq
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-fileprivate struct FfiConverterSequenceTypeOffsetSpan: FfiConverterRustBuffer {
-    typealias FfiType = RustBuffer
-    typealias SwiftType = [OffsetSpan]
-
-    public static func write(_ value: [OffsetSpan], into buf: inout [UInt8]) {
-        let len = Int32(value.count)
-        writeInt(&buf, len)
-        for item in value {
-            FfiConverterTypeOffsetSpan.write(item, into: &buf)
-        }
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [OffsetSpan] {
-        let len: Int32 = try readInt(&buf)
-        var seq = [OffsetSpan]()
-        seq.reserveCapacity(Int(len))
-        for _ in 0 ..< len {
-            seq.append(try FfiConverterTypeOffsetSpan.read(from: &buf))
-        }
-        return seq
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-fileprivate struct FfiConverterSequenceOptionInt32: FfiConverterRustBuffer {
-    typealias FfiType = RustBuffer
-    typealias SwiftType = [Int32?]
-
-    public static func write(_ value: [Int32?], into buf: inout [UInt8]) {
-        let len = Int32(value.count)
-        writeInt(&buf, len)
-        for item in value {
-            FfiConverterOptionInt32.write(item, into: &buf)
-        }
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [Int32?] {
-        let len: Int32 = try readInt(&buf)
-        var seq = [Int32?]()
-        seq.reserveCapacity(Int(len))
-        for _ in 0 ..< len {
-            seq.append(try FfiConverterOptionInt32.read(from: &buf))
         }
         return seq
     }
@@ -2023,12 +1598,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tokenizers_rust_checksum_method_tokenizer_encode_batch() != 37616) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_tokenizers_rust_checksum_method_tokenizer_encode_batch_with_metadata() != 3473) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_tokenizers_rust_checksum_method_tokenizer_encode_with_metadata() != 25369) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tokenizers_rust_checksum_method_tokenizer_tokenize() != 44416) {

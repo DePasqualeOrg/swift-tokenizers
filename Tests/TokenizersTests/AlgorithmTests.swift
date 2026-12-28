@@ -87,14 +87,6 @@ struct AlgorithmTests {
         let encoded = try tokenizer.encode(text: "The quick brown fox jumps over the lazy dog")
         #expect(encoded == expected)
 
-        let encoding = try tokenizer.encodeWithMetadata(text: "The quick brown fox jumps over the lazy dog")
-        #expect(encoding.tokenIds == expected)
-        #expect(encoding.tokens.count == encoding.tokenIds.count)
-        #expect(encoding.attentionMask == Array(repeating: 1, count: expected.count))
-        #expect(encoding.specialTokensMask == Array(repeating: 0, count: expected.count))
-        #expect(encoding.sequenceCount == 1)
-        #expect(encoding.offsetUnit == .unicodeScalar)
-
         // No decoder in the fixture -> upstream falls back to joining with " ". The
         // fixture also sets `clean_up_tokenization_spaces: false` so the space-join
         // survives the backend's cleanup pass.
@@ -190,11 +182,9 @@ struct AlgorithmTests {
             ("i", -1.0),
         ])
         let tokenizer = try await AutoTokenizer.from(directory: directory)
-        // Upstream Unigram fuses consecutive unknowns by concatenating their raw
-        // text spans into a single token (see `Unigram::tokenize` in
-        // `tokenizers/src/models/unigram/model.rs`). The Rust backend produces
-        // `"xy"` as one fused unknown between the known `h` and `i`.
-        #expect(try tokenizer.tokenize(text: "hxyi") == ["h", "xy", "i"])
+        // Unigram fuses consecutive unknowns into one token. Encodings carry only
+        // IDs, so the token's string is the vocabulary's `<unk>`, not its source text.
+        #expect(try tokenizer.tokenize(text: "hxyi") == ["h", "<unk>", "i"])
         // `convertTokenToId` reports vocabulary membership, not tokenization
         // outcome — unknown characters are absent from the vocab and resolve to
         // `nil`, matching upstream `Tokenizer::token_to_id`.

@@ -186,31 +186,18 @@ struct TokenizerTests {
         #expect(tokenizer.getVocabSize(withAddedTokens: true) == 128_256)
     }
 
-    /// Verifies sentence-pair (`Dual`) input flows through the protocol and returns an
-    /// encoding with both sequences distinguishable. DistilBERT's WordPiece + post-processor
-    /// produces `[CLS] A [SEP] B [SEP]` and assigns `sequence_ids` of `[None, 0, 0, 0, None, 1, 1, 1, None]`.
-    /// Expected values cross-checked against the upstream Hugging Face `tokenizers` Python bindings.
+    /// Verifies that sentence-pair input reaches the post-processor, which produces
+    /// `[CLS] A [SEP] B [SEP]` for DistilBERT. Expected values cross-checked against the
+    /// upstream Hugging Face `tokenizers` Python bindings.
     @Test
     func pairInputEncoding() async throws {
         let tokenizer = try await makeTokenizer(hubModelName: "distilbert/distilbert-base-multilingual-cased")
-        let encoding = try tokenizer.encodeWithMetadata(
-            text: "Sequence A",
-            textPair: "Sequence B",
-            addSpecialTokens: true,
-            offsetUnit: .unicodeScalar
-        )
-        #expect(encoding.tokenIds == [101, 11045, 72494, 138, 102, 11045, 72494, 139, 102])
-        #expect(encoding.sequenceCount == 2)
-        #expect(encoding.sequenceIndices == [nil, 0, 0, 0, nil, 1, 1, 1, nil])
-        #expect(encoding.tokenTypeIds == [0, 0, 0, 0, 0, 1, 1, 1, 1])
-
-        // Fast pair encode returns just the IDs.
-        let ids = try tokenizer.encode(text: "Sequence A", textPair: "Sequence B", addSpecialTokens: true)
-        #expect(ids == encoding.tokenIds)
+        let expected = [101, 11045, 72494, 138, 102, 11045, 72494, 139, 102]
+        #expect(try tokenizer.encode(text: "Sequence A", textPair: "Sequence B", addSpecialTokens: true) == expected)
+        #expect(try tokenizer.encodeBatch([("Sequence A", "Sequence B")], addSpecialTokens: true) == [expected])
     }
 
-    /// Verifies batch encoding produces the same IDs as encoding each input individually,
-    /// and that the metadata-rich batch path returns one ``TokenizerEncoding`` per input.
+    /// Verifies batch encoding produces the same IDs as encoding each input individually.
     @Test
     func batchEncoding() async throws {
         let tokenizer = try await makeTokenizer(hubModelName: "distilbert/distilbert-base-multilingual-cased")
@@ -220,22 +207,6 @@ struct TokenizerTests {
         for (index, text) in texts.enumerated() {
             let single = try tokenizer.encode(text: text, addSpecialTokens: true)
             #expect(batch[index] == single)
-        }
-
-        let metadataBatch = try tokenizer.encodeBatchWithMetadata(
-            texts: texts,
-            addSpecialTokens: true,
-            offsetUnit: .unicodeScalar
-        )
-        #expect(metadataBatch.count == texts.count)
-        for (index, text) in texts.enumerated() {
-            let single = try tokenizer.encodeWithMetadata(
-                text: text,
-                addSpecialTokens: true,
-                offsetUnit: .unicodeScalar
-            )
-            #expect(metadataBatch[index].tokenIds == single.tokenIds)
-            #expect(metadataBatch[index].sequenceIndices == single.sequenceIndices)
         }
     }
 
